@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Hydrogen Orbital Visualizer</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Three.js Library -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r134/three.min.js"></script>
+    <!-- Three.js Orbit Controls -->
+    <script src="https://cdn.jsdelivr.net/npm/three@0.134.0/examples/js/controls/OrbitControls.js"></script>
+    <style>
+        #visualization-container {
+            position: relative;
+            width: 100%;
+            height: 80vh;
+            background-color: #0d1117;
+            border-radius: 0.75rem;
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.5), 0 4px 6px -2px rgba(0, 0, 0, 0.05);
+        }
+    </style>
+</head>
+<body class="bg-gray-900 text-gray-100 font-sans p-4 sm:p-8">
+    <div class="max-w-6xl mx-auto">
+        <h1 class="text-4xl sm:text-5xl font-extrabold text-blue-400 mb-6 text-center tracking-tight">
+            Hydrogen-like Orbital Visualizer
+        </h1>
+        <p class="text-center text-gray-400 mb-8 max-w-2xl mx-auto">
+            Explore the probability clouds of electron orbitals. Select the principal (n), angular (l), and magnetic (m) quantum numbers to visualize the corresponding orbital shape.
+        </p>
+
+        <!-- Control Panel -->
+        <div class="flex flex-wrap justify-center gap-4 p-4 mb-8 bg-gray-800 rounded-xl shadow-lg">
+            <div class="flex flex-col">
+                <label for="n-select" class="text-sm font-semibold mb-1 text-blue-300">Principal Quantum Number (n)</label>
+                <select id="n-select" class="p-2 rounded-lg bg-gray-700 border border-gray-600 focus:ring-blue-500 focus:border-blue-500 transition duration-150">
+                </select>
+            </div>
+
+            <div class="flex flex-col">
+                <label for="l-select" class="text-sm font-semibold mb-1 text-blue-300">Angular (l)</label>
+                <select id="l-select" class="p-2 rounded-lg bg-gray-700 border border-gray-600 focus:ring-blue-500 focus:border-blue-500 transition duration-150">
+                </select>
+            </div>
+
+            <div class="flex flex-col">
+                <label for="m-select" class="text-sm font-semibold mb-1 text-blue-300">Magnetic (m)</label>
+                <select id="m-select" class="p-2 rounded-lg bg-gray-700 border border-gray-600 focus:ring-blue-500 focus:border-blue-500 transition duration-150">
+                </select>
+            </div>
+            
+            <button id="generate-button" class="mt-auto px-4 py-2 bg-green-600 hover:bg-green-700 text-white font-bold rounded-lg transition duration-200 shadow-md">
+                Generate Orbital
+            </button>
+        </div>
+
+        <div class="mb-6 p-4 bg-gray-700 rounded-lg shadow-inner border border-gray-600">
+            <h2 class="text-xl font-bold text-yellow-300 mb-2">About the Visualization</h2>
+            <p class="text-gray-300 text-sm">
+                This visualization displays the electron probability density for the selected hydrogen-like orbital. Each tiny point represents a location where the electron is likely to be found. Denser regions (often colored blue) indicate higher probability, forming the characteristic orbital shapes (s, p, d). Use your mouse to rotate the 3D structure.
+            </p>
+        </div>
+
+        <div id="visualization-container">
+            <div id="loading-overlay" class="absolute inset-0 flex items-center justify-center bg-gray-900/80 rounded-xl z-10 hidden">
+                <div class="text-blue-400 text-lg">Generating 3D point cloud...</div>
+            </div>
+            <div id="orbital-info" class="absolute top-4 left-4 p-3 bg-gray-700/70 rounded-lg text-sm z-10">
+                Current: <span id="orbital-label" class="font-mono text-yellow-300">1s (n=1, l=0, m=0)</span>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // Global variables - declared first
+        let scene, camera, renderer, controls, particleSystem;
+        const PARTICLE_COUNT = 100000;
+        const MAX_RADIUS = 30;
+        const CONTAINER_ID = 'visualization-container';
+        let n_q = 1, l_q = 0, m_q = 0;
+
+        // --- Quantum Mechanics Functions ---
+        function getAngularProbability(l, m, theta, phi) {
+            const cosT = Math.cos(theta);
+            const sinT = Math.sin(theta);
+            const cosP = Math.cos(phi);
+            const sinP = Math.sin(phi);
+            let Y_sq = 0;
+
+            if (l === 0 && m === 0) Y_sq = 1;
+            else if (l === 1) {
+                if (m === 0) Y_sq = cosT * cosT;
+                else if (m === 1) Y_sq = (sinT * cosP) ** 2;
+                else if (m === -1) Y_sq = (sinT * sinP) ** 2;
+            } else if (l === 2) {
+                if (m === 0) Y_sq = (3 * cosT * cosT - 1) ** 2;
+                else if (m === 1) Y_sq = (sinT * cosT * cosP) ** 2;
+                else if (m === -1) Y_sq = (sinT * cosT * sinP) ** 2;
+                else if (m === 2) Y_sq = (sinT * sinT * Math.cos(2 * phi)) ** 2;
+                else if (m === -2) Y_sq = (sinT * sinT * Math.sin(2 * phi)) ** 2;
+            }
+            return Math.max(0.001, Y_sq);
+        }
+
+        function getRadialProbability(n, l, r) {
+            const decay = Math.exp(-2 * r / n);
+            const power = Math.pow(r, 2 * l);
+            let nodalFactor = 1;
+            
+            if (n === 2 && l === 0) nodalFactor = (1 - r / 2) ** 2;
+            else if (n === 3 && l === 0) nodalFactor = (1 - (2 * r) / 3 + (2 * r * r) / 27) ** 2;
+            else if (n === 3 && l === 1) nodalFactor = (1 - r / 3) ** 2;
+            
+            return Math.max(0.00001, power * decay * nodalFactor);
+        }
+
+        function getProbabilityDensity(n, l, m, r, theta, phi) {
+            return getRadialProbability(n, l, r) * getAngularProbability(l, m, theta, phi);
+        }
+
+        // --- UI Functions ---
+        function updateLOptions() {
+            const nSelect = document.getElementById('n-select');
+            const lSelect = document.getElementById('l-select');
+            const n = parseInt(nSelect.value);
+            lSelect.innerHTML = '';
+            
+            for (let l = 0; l < n; l++) {
+                const orbitalNames = ['s', 'p', 'd', 'f'];
+                const option = document.createElement('option');
+                option.value = l;
+                option.textContent = `${l} (${orbitalNames[l] || 'g'})`;
+                lSelect.appendChild(option);
+            }
+            
+            l_q = Math.min(l_q, n - 1);
+            if (l_q < 0) l_q = 0;
+            lSelect.value = l_q.toString();
+            updateMOptions();
+        }
+
+        function updateMOptions() {
+            const lSelect = document.getElementById('l-select');
+            const mSelect = document.getElementById('m-select');
+            const l = parseInt(lSelect.value);
+            mSelect.innerHTML = '';
+            
+            for (let m = -l; m <= l; m++) {
+                const option = document.createElement('option');
+                option.value = m.toString();
+                option.textContent = m.toString();
+                mSelect.appendChild(option);
+            }
+            
+            if (Math.abs(m_q) > l) m_q = 0;
+            mSelect.value = m_q.toString();
+        }
+
+        function setupUI() {
+            const nSelect = document.getElementById('n-select');
+            const lSelect = document.getElementById('l-select');
+            const mSelect = document.getElementById('m-select');
+            const generateButton = document.getElementById('generate-button');
+
+            // Populate n options
+            for (let n = 1; n <= 4; n++) {
+                const option = document.createElement('option');
+                option.value = n;
+                option.textContent = n;
+                nSelect.appendChild(option);
+            }
+            nSelect.value = n_q;
+
+            // Initial population
+            updateLOptions();
+
+            // Event listeners
+            nSelect.addEventListener('change', (e) => {
+                n_q = parseInt(e.target.value);
+                updateLOptions();
+            });
+
+            lSelect.addEventListener('change', (e) => {
+                l_q = parseInt(e.target.value);
+                updateMOptions();
+            });
+
+            mSelect.addEventListener('change', (e) => {
+                m_q = parseInt(e.target.value);
+            });
+
+            generateButton.addEventListener('click', () => {
+                n_q = parseInt(nSelect.value);
+                l_q = parseInt(lSelect.value);
+                m_q = parseInt(mSelect.value);
+                generateOrbital();
+            });
+        }
+
+        // --- Three.js Functions (unchanged) ---
+        function init() {
+            const container = document.getElementById(CONTAINER_ID);
+            const width = container.clientWidth;
+            const height = container.clientHeight;
+
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x0d1117);
+
+            camera = new THREE.PerspectiveCamera(75, width / height, 0.1, 1000);
+            camera.position.z = 40;
+
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(width, height);
+            container.appendChild(renderer.domElement);
+
+            controls = new THREE.OrbitControls(camera, renderer.domElement);
+            controls.enableDamping = true;
+            controls.dampingFactor = 0.05;
+            controls.minDistance = 10;
+            controls.maxDistance = 80;
+
+            const nucleusGeometry = new THREE.SphereGeometry(0.5, 32, 32);
+            const nucleusMaterial = new THREE.MeshBasicMaterial({ color: 0xff0000 });
+            scene.add(new THREE.Mesh(nucleusGeometry, nucleusMaterial));
+
+            window.addEventListener('resize', onWindowResize, false);
+            generateOrbital();
+        }
+
+        function generateOrbital() {
+            const loadingOverlay = document.getElementById('loading-overlay');
+            const generateButton = document.getElementById('generate-button');
+            const orbitalLabel = document.getElementById('orbital-label');
+            
+            loadingOverlay.style.display = 'flex';
+            generateButton.disabled = true;
+
+            if (particleSystem) {
+                scene.remove(particleSystem);
+                particleSystem.geometry.dispose();
+                particleSystem.material.dispose();
+            }
+
+            setTimeout(() => {
+                const geometry = new THREE.BufferGeometry();
+                const positions = [];
+                const colors = [];
+                const colorA = new THREE.Color(0x00aaff);
+                const colorB = new THREE.Color(0xffff00);
+                const MAX_PROBABILITY_THRESHOLD = 0.008;
+
+                let pointsGenerated = 0;
+                let attempts = 0;
+                const maxAttempts = PARTICLE_COUNT * 10;
+
+                while (pointsGenerated < PARTICLE_COUNT && attempts < maxAttempts) {
+                    attempts++;
+                    const r = Math.random() * MAX_RADIUS;
+                    const theta = Math.acos(2 * Math.random() - 1);
+                    const phi = Math.random() * Math.PI * 2;
+                    const probability = getProbabilityDensity(n_q, l_q, m_q, r, theta, phi);
+
+                    if (probability > Math.random() * MAX_PROBABILITY_THRESHOLD) {
+                        const x = r * Math.sin(theta) * Math.cos(phi);
+                        const y = r * Math.sin(theta) * Math.sin(phi);
+                        const z = r * Math.cos(theta);
+                        positions.push(x, y, z);
+
+                        const normalizedProb = Math.min(1, probability / (MAX_PROBABILITY_THRESHOLD / 2));
+                        const pointColor = new THREE.Color();
+                        pointColor.lerpColors(colorB, colorA, normalizedProb);
+                        colors.push(pointColor.r, pointColor.g, pointColor.b);
+
+                        pointsGenerated++;
+                    }
+                }
+
+                geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+                geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+
+                const material = new THREE.PointsMaterial({
+                    size: 0.1,
+                    vertexColors: true,
+                    blending: THREE.AdditiveBlending,
+                    transparent: true,
+                    opacity: 0.8
+                });
+
+                particleSystem = new THREE.Points(geometry, material);
+                scene.add(particleSystem);
+
+                const orbitalChar = ['s', 'p', 'd', 'f'][l_q] || '?';
+                const label = `${n_q}${orbitalChar} (${orbitalChar}_${m_q < 0 ? 'y' : m_q > 0 ? 'x' : 'z'} shape)`;
+                orbitalLabel.textContent = `${label} (n=${n_q}, l=${l_q}, m=${m_q})`;
+
+                loadingOverlay.style.display = 'none';
+                generateButton.disabled = false;
+            }, 50);
+        }
+
+        function onWindowResize() {
+            const container = document.getElementById(CONTAINER_ID);
+            if (!container) return;
+            const width = container.clientWidth;
+            const height = container.clientHeight;
+            camera.aspect = width / height;
+            camera.updateProjectionMatrix();
+            renderer.setSize(width, height);
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            controls.update();
+            if (particleSystem) particleSystem.rotation.y += 0.0005;
+            renderer.render(scene, camera);
+        }
+
+        // --- Initialization ---
+        document.addEventListener('DOMContentLoaded', function() {
+            setupUI();
+            init();
+            animate();
+        });
+    </script>
+</body>
+</html>
